@@ -194,7 +194,12 @@ fn same_endpoint(declared: &Transport, installed: &Transport) -> bool {
         (Transport::Stdio, Transport::Stdio) => true,
         (Transport::HttpRemote { url: a }, Transport::HttpRemote { url: b }) => {
             match (Url::parse(a), Url::parse(b)) {
-                (Ok(a), Ok(b)) => a.origin() == b.origin(),
+                (Ok(a), Ok(b)) => {
+                    a.host_str().is_some()
+                        && a.scheme() == b.scheme()
+                        && a.host_str() == b.host_str()
+                        && a.port_or_known_default() == b.port_or_known_default()
+                }
                 _ => false,
             }
         }
