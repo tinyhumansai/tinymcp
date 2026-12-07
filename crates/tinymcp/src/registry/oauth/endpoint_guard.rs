@@ -33,6 +33,12 @@ use crate::error::{Error, Result};
 /// [`Error::MalformedResponse`] when the URL is unsafe, or
 /// [`Error::EndpointResolution`] when DNS resolution could not complete.
 pub async fn guard_endpoint(raw: &str, what: &str) -> Result<Vec<SocketAddr>> {
+    checked_endpoint(raw, what)
+        .await
+        .map(|(_, addresses)| addresses)
+}
+
+async fn checked_endpoint(raw: &str, what: &str) -> Result<(String, Vec<SocketAddr>)> {
     let refuse = |why: String| Error::malformed(format!("{what} endpoint refused: {why}"));
     let url = Url::parse(raw).map_err(|error| refuse(format!("not a valid url: {error}")))?;
     if url.scheme() != "https" {
@@ -49,8 +55,9 @@ pub async fn guard_endpoint(raw: &str, what: &str) -> Result<Vec<SocketAddr>> {
     let addresses: Vec<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
         vec![SocketAddr::new(ip, port)]
     } else {
+        let lookup = host.clone();
         let resolution = tokio::task::spawn_blocking(move || {
-            (host.as_str(), port)
+            (lookup.as_str(), port)
                 .to_socket_addrs()
                 .map(Iterator::collect::<Vec<_>>)
         })
@@ -64,7 +71,7 @@ pub async fn guard_endpoint(raw: &str, what: &str) -> Result<Vec<SocketAddr>> {
     if addresses.iter().any(|addr| is_blocked_ip(&addr.ip())) {
         return Err(refuse("it resolves to a disallowed address".to_string()));
     }
-    Ok(addresses)
+    Ok((host, addresses))
 }
 
 /// Treat resolver outages and an empty DNS answer as retryable failures.
@@ -89,15 +96,8 @@ fn checked_addresses(
 /// Redirects are disabled so a validated endpoint cannot replay credentials to
 /// a different, unchecked destination.
 pub(crate) async fn guarded_client(raw: &str, what: &str) -> Result<reqwest::Client> {
-    let addresses = guard_endpoint(raw, what).await?;
-    let url = Url::parse(raw)
-        .map_err(|error| Error::malformed(format!("invalid {what} url: {error}")))?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| Error::malformed(format!("{what} endpoint has no host")))?
-        .trim_start_matches('[')
-        .trim_end_matches(']');
-    client_pinned_to(host, &addresses)
+    let (host, addresses) = checked_endpoint(raw, what).await?;
+    client_pinned_to(&host, &addresses)
 }
 
 fn client_pinned_to(host: &str, addresses: &[SocketAddr]) -> Result<reqwest::Client> {
