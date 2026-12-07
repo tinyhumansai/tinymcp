@@ -85,6 +85,8 @@ mod tinybus_module;
 pub mod tinybus_module;
 #[cfg(feature = "tools")]
 pub mod tools;
+#[cfg(test)]
+mod trace_capture;
 pub mod transport;
 #[cfg(feature = "ui")]
 pub mod ui;

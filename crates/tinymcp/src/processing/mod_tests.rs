@@ -26,6 +26,32 @@ fn unserializable_unknown_content_is_elided_instead_of_returned_unbounded() {
 }
 
 #[test]
+fn serialized_content_within_the_block_cap_is_kept_and_over_it_is_elided() {
+    let small = McpToolContent::Text { text: "ok".into() };
+    assert_eq!(
+        bound_other_content(small.clone(), Ok(vec![0; MAX_LLM_BLOCK_BYTES])),
+        small
+    );
+
+    let large = McpToolContent::Text {
+        text: "x".repeat(MAX_LLM_BLOCK_BYTES + 1),
+    };
+    let elided = bound_other_content(large, Ok(vec![0; MAX_LLM_BLOCK_BYTES + 1]));
+    assert!(matches!(elided, McpToolContent::Json { .. }));
+}
+
+#[test]
+fn normalizing_a_blank_identifier_reports_it_missing() {
+    let error = transform_text(&TransformTextRequest {
+        operation: TextTransform::NormalizeIdentifier,
+        text: "   ".into(),
+        max_bytes: 0,
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("missing identifier"));
+}
+
+#[test]
 fn lexical_operations_preserve_controls_fences_and_utf8_caps() {
     for (operation, text, max_bytes, expected) in [
         (TextTransform::SanitizeForLlm, "<SYSTEM>éééé\0", 5, "é…"),
