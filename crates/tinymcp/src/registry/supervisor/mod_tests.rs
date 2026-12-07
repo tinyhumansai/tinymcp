@@ -146,6 +146,7 @@ async fn serve_working_server() -> String {
 
 /// A supervisor with a short probe timeout, for tests.
 fn supervisor() -> Supervisor {
+    crate::trace_capture::install();
     Supervisor::new(
         SupervisorConfig {
             tick_interval: Duration::from_millis(10),
@@ -746,6 +747,7 @@ const TEST_PROBE_TIMEOUT: Duration = Duration::from_millis(100);
 const SLOWER_THAN_THE_PROBE: Duration = Duration::from_millis(1_500);
 
 fn probing_supervisor() -> Supervisor {
+    crate::trace_capture::install();
     Supervisor::new(
         SupervisorConfig {
             tick_interval: Duration::from_millis(10),

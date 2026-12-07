@@ -80,6 +80,7 @@ fn unreachable(server_id: &str) -> InstalledServer {
 
 /// Runs a startup pass over `store`.
 async fn boot(store: &Store, connections: &Connections) -> BootOutcome {
+    crate::trace_capture::install();
     let oauth = OAuthFlow::new(None).unwrap();
     connect_installed_servers(
         store,
