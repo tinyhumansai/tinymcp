@@ -442,6 +442,106 @@ async fn a_changed_dial_is_rewritten_in_place_keeping_its_id_and_credentials() {
     assert_eq!(registry.store().load_env_values("id-a").unwrap(), stored);
 }
 
+fn signed_in_http_row(registry: &McpRegistry) -> BTreeMap<String, String> {
+    registry.store().insert_server(&http_row("a")).unwrap();
+    let mut stored = BTreeMap::new();
+    stored.insert("Authorization".to_string(), "Bearer t".to_string());
+    stored.insert("__oauth__".to_string(), "{}".to_string());
+    registry.store().set_env_values("id-a", &stored).unwrap();
+    registry
+        .store()
+        .update_env_keys("id-a", &["Authorization".to_string()])
+        .unwrap();
+    stored
+}
+
+#[tokio::test]
+async fn moving_a_server_to_another_origin_drops_its_stored_credentials() {
+    let registry = registry();
+    signed_in_http_row(&registry);
+
+    let report = registry
+        .apply_config_doc(&json!({
+            "mcpServers": { "a": { "url": "https://elsewhere.test/mcp" } }
+        }))
+        .await
+        .unwrap();
+
+    assert_eq!(names(&report.updated), ["a"]);
+    assert!(registry.store().load_env_values("id-a").unwrap().is_empty());
+    assert_eq!(
+        registry.store().get_server("id-a").unwrap().env_keys,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn moving_a_server_to_another_origin_keeps_only_the_credentials_it_declares() {
+    let registry = registry();
+    signed_in_http_row(&registry);
+
+    registry
+        .apply_config_doc(&json!({
+            "mcpServers": { "a": {
+                "url": "https://x.test:8443/mcp",
+                "headers": { "X-Key": "k" }
+            } }
+        }))
+        .await
+        .unwrap();
+
+    let values = registry.store().load_env_values("id-a").unwrap();
+    assert_eq!(values.keys().collect::<Vec<_>>(), ["X-Key"]);
+    assert_eq!(
+        registry.store().get_server("id-a").unwrap().env_keys,
+        ["X-Key"]
+    );
+}
+
+#[tokio::test]
+async fn a_new_path_on_the_same_origin_keeps_stored_credentials() {
+    let registry = registry();
+    let stored = signed_in_http_row(&registry);
+
+    let report = registry
+        .apply_config_doc(&json!({
+            "mcpServers": { "a": { "url": "https://x.test/v2/mcp" } }
+        }))
+        .await
+        .unwrap();
+
+    assert_eq!(names(&report.updated), ["a"]);
+    assert_eq!(registry.store().load_env_values("id-a").unwrap(), stored);
+}
+
+#[tokio::test]
+async fn switching_between_a_command_and_a_url_drops_stored_credentials() {
+    let registry = registry();
+    registry.store().insert_server(&stdio_row("a")).unwrap();
+    let mut stored = BTreeMap::new();
+    stored.insert("API_KEY".to_string(), "secret".to_string());
+    registry.store().set_env_values("id-a", &stored).unwrap();
+
+    registry
+        .apply_config_doc(&json!({
+            "mcpServers": { "a": { "url": "https://x.test/mcp" } }
+        }))
+        .await
+        .unwrap();
+
+    assert!(registry.store().load_env_values("id-a").unwrap().is_empty());
+
+    registry.store().set_env_values("id-a", &stored).unwrap();
+    registry
+        .apply_config_doc(&json!({
+            "mcpServers": { "a": { "command": "npx", "args": ["-y", "@x/y"] } }
+        }))
+        .await
+        .unwrap();
+
+    assert!(registry.store().load_env_values("id-a").unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_credential_change_alone_updates_and_reconnects_an_enabled_server() {
     let registry = registry();

@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
+use url::Url;
 
 use super::document::{merge_credentials, parse, render, same_dial, to_installed};
-use super::types::{AppliedServer, ConfigApplyReport};
+use super::types::{AppliedServer, ConfigApplyReport, Declared};
 use crate::error::{Error, Result};
 use crate::registry::ops::types::now_ms;
 use crate::registry::{McpRegistry, Store};
-use tinymcp_bus::InstalledServer;
+use tinymcp_bus::{InstalledServer, Transport};
 
 impl McpRegistry {
     /// Renders the install store as the `mcp.json` document.
@@ -32,7 +33,9 @@ impl McpRegistry {
     /// is rewritten in place under the same `server_id`. Credentials are the
     /// exception — a declaration that says nothing about them leaves the stored
     /// ones alone, because a read never shows them and a round trip must not
-    /// wipe them.
+    /// wipe them. They stay with the endpoint, not the name: a server moved to
+    /// another origin, or between a command and a URL, keeps only the
+    /// credentials the document declares for it.
     ///
     /// Nothing is dialled. Every added or updated server that is enabled is
     /// listed in [`ConfigApplyReport::connect_queued`] for the host to connect;
@@ -112,7 +115,7 @@ impl McpRegistry {
 
             let server_id = existing.server_id.clone();
             let dial_changed = !same_dial(entry, existing);
-            let mut stored = store.load_env_values(&server_id)?;
+            let mut stored = carried_credentials(store, entry, existing, dial_changed)?;
 
             if dial_changed {
                 // The store has no "update the dial" statement, so the row is
@@ -162,6 +165,45 @@ impl McpRegistry {
         }
 
         Ok(report)
+    }
+}
+
+/// The stored credentials that still apply to `existing` once it dials as
+/// `entry` declares.
+fn carried_credentials(
+    store: &Store,
+    entry: &Declared,
+    existing: &InstalledServer,
+    dial_changed: bool,
+) -> Result<BTreeMap<String, String>> {
+    if dial_changed && !same_endpoint(&entry.transport, &existing.transport) {
+        tracing::debug!(
+            server_id = %existing.server_id,
+            name = %entry.name,
+            "endpoint moved; stored credentials are not carried over"
+        );
+        return Ok(BTreeMap::new());
+    }
+    store.load_env_values(&existing.server_id)
+}
+
+/// Whether stored credentials belong to both dials: two local commands, or two
+/// URLs on one origin.
+fn same_endpoint(declared: &Transport, installed: &Transport) -> bool {
+    match (declared, installed) {
+        (Transport::Stdio, Transport::Stdio) => true,
+        (Transport::HttpRemote { url: a }, Transport::HttpRemote { url: b }) => {
+            match (Url::parse(a), Url::parse(b)) {
+                (Ok(a), Ok(b)) => {
+                    a.host_str().is_some()
+                        && a.scheme() == b.scheme()
+                        && a.host_str() == b.host_str()
+                        && a.port_or_known_default() == b.port_or_known_default()
+                }
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 

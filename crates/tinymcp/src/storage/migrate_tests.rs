@@ -8,7 +8,7 @@ use crate::storage::local::schema::MigrationReport;
 use crate::storage::local::{MigrateOptions, Migrations, Schema, StreamProgress};
 use crate::storage::migrate;
 use crate::storage::types::{
-    CollectionSpec, DocumentStoreExt as _, Filter, Precondition, Query, Scope, Versioned,
+    CollectionSpec, DocumentStoreExt as _, Filter, Meta, Precondition, Query, Scope, Versioned,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -1260,4 +1260,52 @@ fn migrating_again_changes_nothing() {
     let after = fixture.get(SERVERS, "srv-1").unwrap();
     assert_eq!(before, after);
     assert_eq!(fixture.stream(AUDIT_STREAM).len(), 1);
+}
+
+fn blank_record() -> SourceRecord {
+    SourceRecord {
+        id: "source".into(),
+        body: Value::Null,
+        meta: Meta::default(),
+    }
+}
+
+fn object(value: &Value) -> Map<String, Value> {
+    value.as_object().cloned().unwrap()
+}
+
+#[test]
+fn a_cache_row_missing_its_key_or_payload_is_skipped() {
+    let record = blank_record();
+
+    assert!(
+        cached_response(&record, object(&json!({})))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        cached_response(
+            &record,
+            object(&json!({"cache_key": "k", "body_json": "not json"}))
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(cached_tools(&record, object(&json!({}))).unwrap().is_none());
+}
+
+#[test]
+fn an_index_row_missing_its_identity_or_payload_is_skipped() {
+    let record = blank_record();
+
+    assert!(index_row(&record, object(&json!({}))).unwrap().is_none());
+    assert!(
+        index_row(
+            &record,
+            object(&json!({"source": "s", "qualified_name": "n", "record_json": "not json"}))
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(index_state(&record, object(&json!({}))).unwrap().is_none());
 }

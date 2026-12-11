@@ -14,6 +14,7 @@ use tinymcp_bus::{CommandKind, LATEST_PROTOCOL_VERSION, McpClientIdentityConfig}
 
 /// A client for `command` with no arguments and no environment.
 fn client_for(command: &str, env: Vec<(String, String)>) -> McpStdioClient {
+    crate::trace_capture::install();
     McpStdioClient::new(
         command,
         Vec::new(),
@@ -726,4 +727,87 @@ async fn direct_spawner_runs_a_hidden_console_child() {
     };
     let mut child = DirectSpawner.spawn(launch).await.unwrap();
     assert!(child.wait().await.unwrap().success());
+}
+
+#[cfg(unix)]
+mod launched_process {
+    use crate::transport::stdio::{StdioHandle, StdioLaunch, StdioProcess, StdioSpawner};
+    use futures_util::future::BoxFuture;
+    use std::process::Stdio;
+    use tokio::process::{Child, Command};
+
+    #[derive(Debug)]
+    struct Piping {
+        stdin: bool,
+    }
+
+    impl StdioSpawner for Piping {
+        fn spawn(&self, _launch: StdioLaunch) -> BoxFuture<'_, std::io::Result<Child>> {
+            let stdin = if self.stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            };
+            Box::pin(async move {
+                Command::new("/bin/sh")
+                    .arg("-c")
+                    .arg("exit 0")
+                    .stdin(stdin)
+                    .stdout(Stdio::null())
+                    .kill_on_drop(true)
+                    .spawn()
+            })
+        }
+    }
+
+    #[derive(Debug)]
+    struct Idle;
+
+    impl StdioHandle for Idle {
+        fn terminate(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    fn launch() -> StdioLaunch {
+        StdioLaunch {
+            program: "/bin/sh".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_child_without_a_piped_stdin_is_a_broken_pipe() {
+        let error = Piping { stdin: false }
+            .spawn_process(launch())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        assert!(error.to_string().contains("no stdin"));
+    }
+
+    #[tokio::test]
+    async fn a_child_without_a_piped_stdout_is_a_broken_pipe() {
+        let error = Piping { stdin: true }
+            .spawn_process(launch())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        assert!(error.to_string().contains("no stdout"));
+    }
+
+    #[test]
+    fn a_launched_process_debug_output_names_the_type_only() {
+        let process = StdioProcess {
+            stdin: Box::new(tokio::io::sink()),
+            stdout: Box::new(tokio::io::empty()),
+            handle: Box::new(Idle),
+        };
+
+        assert_eq!(format!("{process:?}"), "StdioProcess { .. }");
+    }
 }

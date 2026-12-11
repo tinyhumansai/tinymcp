@@ -92,6 +92,7 @@ async fn a_persisted_catalog_command_is_checked_again_before_spawn() {
 
 /// Binds a loopback port and serves `app`.
 async fn serve(app: Router) -> String {
+    crate::trace_capture::install();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -127,6 +128,7 @@ fn working_server() -> Router {
 
 /// The identity connects are made with.
 fn identity() -> McpClientIdentityConfig {
+    crate::trace_capture::install();
     McpClientIdentityConfig::default()
 }
 

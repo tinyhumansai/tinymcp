@@ -357,3 +357,28 @@ async fn exhausted_object_and_transition_id_spaces_are_refused_by_name() {
         Err(Error::InvalidArgument { .. })
     ));
 }
+
+#[test]
+fn each_lifecycle_hook_runs_at_most_once() {
+    let completions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let complete_hook = Arc::clone(&completions);
+    let failure_hook = Arc::clone(&failures);
+    let mut callbacks = LifecycleCallbacks::new(
+        None,
+        move || {
+            complete_hook.fetch_add(1, Ordering::AcqRel);
+        },
+        move || {
+            failure_hook.fetch_add(1, Ordering::AcqRel);
+        },
+    );
+
+    callbacks.completed();
+    callbacks.completed();
+    callbacks.failed();
+    callbacks.failed();
+
+    assert_eq!(completions.load(Ordering::Acquire), 1);
+    assert_eq!(failures.load(Ordering::Acquire), 1);
+}
