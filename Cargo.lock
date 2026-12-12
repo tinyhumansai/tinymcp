@@ -1840,7 +1840,7 @@ dependencies = [
 
 [[package]]
 name = "tinymcp"
-version = "0.20.6"
+version = "0.20.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1877,7 +1877,7 @@ dependencies = [
 
 [[package]]
 name = "tinymcp-bus"
-version = "0.20.6"
+version = "0.20.7"
 dependencies = [
  "base64 0.23.1",
  "regex",
